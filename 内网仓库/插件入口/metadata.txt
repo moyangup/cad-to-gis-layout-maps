@@ -1,0 +1,20 @@
+[general]
+name=云图布点图 (Yuntu Layout Maps)
+description=Create monitoring layout maps from CAD drawings and export JSON layers for the Yuntu platform.
+description[zh_CN]=用 CAD 图纸制作监测布点图，导出可上传至云图平台的 JSON 图层。
+about=Four processing tools split DXF layers, fill feature attributes from a spreadsheet, style individual features, and export each layer as JSON for upload to Yuntu.
+version=1.0.2
+qgisMinimumVersion=4.4.0
+qgisMaximumVersion=4.4.99
+author=布点图制作维护组
+email=rzmjry@gmail.com
+homepage=https://github.com/moyangup/yuntu-layout-maps#readme
+repository=https://github.com/moyangup/yuntu-layout-maps
+tracker=https://github.com/moyangup/yuntu-layout-maps/issues
+license=GPL-2.0-or-later
+changelog=1.0.2 - Add public documentation, license and maintainer contact.
+category=Vector
+tags=monitoring,cad,dxf,geojson
+hasProcessingProvider=yes
+experimental=False
+deprecated=False
