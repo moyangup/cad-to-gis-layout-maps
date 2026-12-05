@@ -424,14 +424,15 @@ class FillPlotLayerAttributes(QgsProcessingAlgorithm):
         path = Path(destination.split("|", 1)[0])
         if input_layer and path.is_file() and path.resolve() == Path(input_layer.source().split("|", 1)[0]).resolve():
             raise QgsProcessingException("请给填充结果选择另一个文件名，以保留当前打开的输入图层。")
-        layer_options = []
+        layer_options = {}
         if path.suffix.lower() == ".gpkg" and "FID" in fields.names():
-            layer_options.append("FID=FID" if fields.field("FID").isNumeric() else "FID=ogr_fid")
+            layer_options["FID"] = "FID" if fields.field("FID").isNumeric() else "ogr_fid"
         if ranges is not None and path.suffix.lower() == ".geojson":
-            metadata = json.dumps({self.SECTION_RANGES: ranges}, separators=(",", ":"))
-            layer_options.extend([f"NATIVE_DATA={metadata}", "NATIVE_MEDIA_TYPE=application/geo+json"])
+            layer_options["NATIVE_DATA"] = json.dumps({self.SECTION_RANGES: ranges}, separators=(",", ":"))
+            layer_options["NATIVE_MEDIA_TYPE"] = "application/geo+json"
         sink, output = self.parameterAsSink(
-            parameters, "OUTPUT", context, fields, source.wkbType(), source.sourceCrs(), layerOptions=layer_options
+            parameters, "OUTPUT", context, fields, source.wkbType(), source.sourceCrs(),
+            layerOptions=[f"{name}={value}" for name, value in layer_options.items()],
         )
         if sink is None:
             raise QgsProcessingException("无法创建填充结果。")

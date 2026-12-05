@@ -859,7 +859,7 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
                     feedback.reportError(f"{path.name} 缺少字段 {field}，请核对输出文件。")
                     continue
                 layer.setConstraintExpression(index, f'coalesce(length("{field}"), 0) <= 50', "文本最多 50 个字符")
-                layer.setFieldConstraint(index, QgsFieldConstraints.ConstraintExpression)
+                layer.setFieldConstraint(index, QgsFieldConstraints.Constraint.ConstraintExpression)
             context.temporaryLayerStore().addMapLayer(layer)
             details = QgsProcessingContext.LayerDetails(path.stem, project, "", QgsProcessingUtils.LayerHint.Vector)
             details.groupName = group_name
