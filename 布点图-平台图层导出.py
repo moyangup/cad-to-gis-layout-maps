@@ -13,8 +13,8 @@ from qgis.core import (
     QgsProcessingOutputFolder, QgsProcessingOutputNumber, QgsProcessingParameterFile,
     QgsProcessingParameterMultipleLayers, QgsVectorLayer,
 )
-from qgis.PyQt.QtCore import QTimer
-from qgis.PyQt.QtWidgets import QDialog, QDialogButtonBox
+from qgis.PyQt.QtCore import QTimer, Qt
+from qgis.PyQt.QtWidgets import QDialog, QDialogButtonBox, QScrollArea, QVBoxLayout
 from qgis.utils import iface
 
 
@@ -54,7 +54,12 @@ class ExportPlotLayers(QgsProcessingAlgorithm):
         self.addOutput(QgsProcessingOutputNumber("CRS_UNVERIFIED", "坐标系需要核对"))
 
     def createCustomParametersWidget(self, parent=None):
-        return ExportDialog(self, parent=parent)
+        dialog = ExportDialog(self, parent=parent)
+        if __package__:
+            from .ui import prepare_parameter_panel
+
+            prepare_parameter_panel(dialog.mainWidget())
+        return dialog
 
     @staticmethod
     def output_name(layer):
@@ -249,17 +254,33 @@ class ExportDialog(AlgorithmWidget):
     def __init__(self, algorithm, parent=None):
         super().__init__(algorithm, parent=parent)
         self.buttonBox().button(QDialogButtonBox.StandardButton.Close).setText("关闭")
-        self.mainWidget().showPanel.connect(self.translate_panel_buttons)
+        self.mainWidget().showPanel.connect(self.prepare_layer_picker)
         self.hideShortHelp()
         self.runAsBatchButton.hide()
         self.algorithmFinished.connect(self.report_result)
 
-    @staticmethod
-    def translate_panel_buttons(panel):
+    def prepare_layer_picker(self, panel):
         for box in panel.findChildren(QDialogButtonBox):
             button = box.button(QDialogButtonBox.StandardButton.Ok)
-            if button is not None:
-                button.setText("确定")
+            if button is None:
+                continue
+            button.setText("确定")
+            column = box.layout()
+            if isinstance(column, QVBoxLayout):
+                # Move the native expandable gap below the actions.
+                for index in range(column.count() - 1):
+                    item = column.itemAt(index)
+                    if item.spacerItem() and item.expandingDirections() & Qt.Orientation.Vertical:
+                        column.addItem(column.takeAt(index))
+                        break
+        QTimer.singleShot(0, self.fit_layer_picker)
+
+    def fit_layer_picker(self):
+        scroll = next((area for area in self.findChildren(QScrollArea) if area.isVisible()), None)
+        if scroll is not None:
+            content_height = max(300, scroll.widget().sizeHint().height())
+            extra_height = self.window().height() - scroll.viewport().height()
+            self.fit_window(extra_height + content_height)
 
     def report_result(self, success, result):
         if not self.feedback.isCanceled():
@@ -275,14 +296,20 @@ class ExportDialog(AlgorithmWidget):
             level = Qgis.MessageLevel.Success if success and not warnings else Qgis.MessageLevel.Warning
             bar.pushMessage("", message, level=level, duration=8 if warnings else 5)
 
-    def fit_window(self):
+    def fit_window(self, picker_height=None):
         win = self.window()
-        if isinstance(win, QDialog) and not win.isMaximized() and not win.isFullScreen():
-            bounds = win.screen().availableGeometry()
-            win.resize(min(660, bounds.width() - 24), min(win.minimumSizeHint().height() + 80, bounds.height() - 48))
-            frame = win.frameGeometry()
-            frame.moveCenter(bounds.center())
-            win.move(frame.topLeft())
+        if not isinstance(win, QDialog) or win.isMaximized() or win.isFullScreen():
+            return
+        bounds = win.screen().availableGeometry()
+        width = 660
+        height = win.minimumSizeHint().height() + 80
+        if picker_height is not None:
+            width = win.width()
+            height = max(win.height(), picker_height)
+        win.resize(min(width, bounds.width() - 24), min(height, bounds.height() - 48))
+        frame = win.frameGeometry()
+        frame.moveCenter(bounds.center())
+        win.move(frame.topLeft())
 
     def exec(self):
         QTimer.singleShot(0, self.fit_window)

@@ -69,6 +69,10 @@ class FillPlotLayerAttributes(QgsProcessingAlgorithm):
 
     def createCustomParametersWidget(self, parent=None):
         dialog = FillDialog(self, parent=parent)
+        if __package__:
+            from .ui import prepare_parameter_panel
+
+            prepare_parameter_panel(dialog.mainWidget())
         dialog.hideShortHelp()
         dialog.fit_window()
         return dialog

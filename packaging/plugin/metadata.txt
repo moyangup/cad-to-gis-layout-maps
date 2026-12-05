@@ -3,7 +3,7 @@ name=CAD to GIS Layout Maps (CAD 转 GIS 布点图)
 description=Convert CAD (DXF) drawings into editable GIS layers for monitoring layout maps.
 description[zh_CN]=将 CAD（DXF）图纸拆分为可编辑的 GIS 图层，配置测点属性和样式，并导出云图平台所需的 JSON。
 about=Four processing tools split DXF layers, fill feature attributes from a spreadsheet, style individual features, and export each layer as JSON for upload to Yuntu.
-version=1.0.8
+version=1.0.12
 qgisMinimumVersion=4.4.0
 qgisMaximumVersion=4.4.99
 author=moyang
@@ -12,7 +12,11 @@ homepage=https://github.com/moyangup/cad-to-gis-layout-maps#readme
 repository=https://github.com/moyangup/cad-to-gis-layout-maps
 tracker=https://github.com/moyangup/cad-to-gis-layout-maps/issues
 license=GPL-2.0-or-later
-changelog=1.0.8 - Simplify point numbering to the automatic workflow.
+changelog=1.0.12 - Match the height of ellipsis buttons to their adjacent fields.
+    1.0.11 - Widen the ellipsis controls across the four processing tools.
+    1.0.10 - Restore the standard ellipsis buttons and keep the export picker actions together.
+    1.0.9 - Expand the export layer picker and label its selection buttons in Chinese.
+    1.0.8 - Simplify point numbering to the automatic workflow.
     1.0.7 - Show all four tools directly under the plugin in the Processing Toolbox.
     1.0.6 - Validate export coordinates, layer names and ring-point conflicts. Prepare legacy point fields and remove internal CAD fields.
     1.0.5 - Publish under the cad_to_gis_layout_maps package identifier.

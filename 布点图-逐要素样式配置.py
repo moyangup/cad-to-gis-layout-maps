@@ -180,7 +180,12 @@ class PlotFeatureStyles(QgsProcessingAlgorithm):
         return super().flags() | Qgis.ProcessingAlgorithmFlag.NoThreading
 
     def createCustomParametersWidget(self, parent=None):
-        return StyleDialog(self, parent=parent)
+        dialog = StyleDialog(self, parent=parent)
+        if __package__:
+            from .ui import prepare_parameter_panel
+
+            prepare_parameter_panel(dialog.mainWidget())
+        return dialog
 
     def initAlgorithm(self, config=None):
         self.addParameter(QgsProcessingParameterVectorLayer("INPUT", "图层", [

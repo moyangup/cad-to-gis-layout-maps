@@ -25,7 +25,7 @@ def main():
     version = metadata["general"]["version"]
     filename = f"{PACKAGE}.{version}.zip"
     files = {name: ROOT / source for name, source in SCRIPTS.items()}
-    files.update({name: ENTRY / name for name in ("metadata.txt", "__init__.py", "provider.py")})
+    files.update({name: ENTRY / name for name in ("metadata.txt", "__init__.py", "provider.py", "ui.py")})
     files["LICENSE"] = ROOT / "LICENSE"
     destination.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination) as temp:
