@@ -8,7 +8,7 @@ Convert CAD (DXF) drawings into editable GIS layers, style features, and export 
 
 插件在 QGIS 官方插件仓库发布后，打开「插件 → 管理并安装插件 → 全部」，搜索 `CAD to GIS Layout Maps` 并安装。打开「处理工具箱 → CAD 转 GIS 布点图」即可使用 01～04。后续在插件管理器的「可升级」中更新。
 
-已通过旧内网仓库安装插件的用户，可在官方版本发布后禁用原仓库并刷新列表，再从「可升级」更新。插件包标识沿用 `budiantu_tools`。通过「添加脚本到工具箱」安装的旧脚本是独立入口；已有模型引用旧脚本时，请保留对应脚本。
+官方插件包标识为 `cad_to_gis_layout_maps`。已通过 ZIP 或旧内网仓库安装 `budiantu_tools` 的用户，请在 QGIS 插件管理器中卸载旧包，再安装官方版本。通过「添加脚本到工具箱」安装的旧脚本可独立使用，已有模型引用旧脚本时请保留对应文件。
 
 当前插件包支持 QGIS 4.4.x，已在 macOS 的 QGIS 4.4.0 验证。
 

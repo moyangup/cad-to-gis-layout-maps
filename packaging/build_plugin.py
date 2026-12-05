@@ -7,7 +7,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent.parent
 ENTRY = ROOT / "packaging" / "plugin"
-PACKAGE = "budiantu_tools"
+PACKAGE = "cad_to_gis_layout_maps"
 SCRIPTS = {
     "split.py": "布点图-DXF拆分与字段重组.py",
     "fill.py": "布点图-图层字段内容填充.py",
