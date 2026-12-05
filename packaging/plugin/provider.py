@@ -11,7 +11,7 @@ class PlotProvider(QgsProcessingProvider):
         return "budiantu"
 
     def name(self):
-        return "云图布点图"
+        return "CAD 转 GIS 布点图"
 
     def loadAlgorithms(self):
         for algorithm in (SplitPlotDxf, FillPlotLayerAttributes, PlotFeatureStyles, ExportPlotLayers):
@@ -26,7 +26,7 @@ class PlotMapPlugin:
         if self.provider is None:
             provider = PlotProvider()
             if not QgsApplication.processingRegistry().addProvider(provider):
-                raise RuntimeError("无法注册云图布点图工具")
+                raise RuntimeError("无法注册CAD 转 GIS 布点图工具")
             self.provider = provider
 
     def initGui(self):

@@ -1,18 +1,16 @@
-# 云图布点图 (Yuntu Layout Maps)
+# CAD 转 GIS 布点图 (CAD to GIS Layout Maps)
 
-Create monitoring layout maps in QGIS from CAD drawings, then export JSON layers for upload to the Yuntu platform.
+Convert CAD (DXF) drawings into editable GIS layers, style features, and export monitoring layout maps as JSON for upload to the Yuntu platform.
 
-本插件供监测布点图制图人员使用。先在 QGIS 整理图层、填写测点属性并设置样式，再把导出的 JSON 上传到云图平台。插件包支持 QGIS 4.4.x，已在 macOS 的 QGIS 4.4.0 验证。
+将 CAD（DXF）图纸拆分为可编辑的 GIS 图层，在 QGIS 中填写测点属性、设置线和区块的样式，再将每个图层导出为云图平台所需的 JSON。
 
-## 从源码安装
+## 安装和更新
 
-下载并解压源码，或克隆本仓库。在项目根目录用 Python 3.9 或更高版本运行以下命令。Windows 可将 `python3` 换为 `py -3`。
+插件在 QGIS 官方插件仓库发布后，打开「插件 → 管理并安装插件 → 全部」，搜索 `CAD to GIS Layout Maps` 并安装。打开「处理工具箱 → CAD 转 GIS 布点图」即可使用 01～04。后续在插件管理器的「可升级」中更新。
 
-```sh
-python3 内网仓库/生成仓库.py --output dist
-```
+已通过旧内网仓库安装插件的用户，可在官方版本发布后禁用原仓库并刷新列表，再从「可升级」更新。插件包标识沿用 `budiantu_tools`。通过「添加脚本到工具箱」安装的旧脚本是独立入口；已有模型引用旧脚本时，请保留对应脚本。
 
-在 QGIS 中打开“插件 → 管理并安装插件 → 从 ZIP 安装”，选择生成的 `dist/budiantu_tools.1.0.2.zip`，安装并启用。在“处理工具箱 → 云图布点图”下可以找到 01～04。
+当前插件包支持 QGIS 4.4.x，已在 macOS 的 QGIS 4.4.0 验证。
 
 ## 制作和上传
 
@@ -25,8 +23,18 @@ python3 内网仓库/生成仓库.py --output dist
 
 输入图纸应使用项目确认的上海城市坐标系。CAD 已转换到目标坐标系时，01 可沿用现有坐标。环号点的 `RingNumber` 和 `Location` 应与平台的测点配置对应；在 Excel 中将环号列设为文本可保留前导零。
 
+## 维护和发布
+
+在源码中完成修改和测试，更新 `packaging/plugin/metadata.txt` 的版本号和更新记录，在项目根目录运行：
+
+```sh
+python3 packaging/build_plugin.py
+```
+
+生成的 ZIP 位于 `dist/`，可通过 QGIS 的「从 ZIP 安装」进行发布前验证。首次发布时登录 QGIS 官方插件仓库提交 ZIP，后续在同一插件下上传新版。通过审核后，用户即可从插件管理器安装或升级。[官方审核说明](https://plugins.qgis.org/docs/approval)
+
 ## 反馈与许可证
 
-请通过 [GitHub Issues](https://github.com/moyangup/yuntu-layout-maps/issues) 反馈问题，并写明 QGIS 版本、操作系统、工具编号和报错信息。插件维护邮箱为 `rzmjry@gmail.com`。
+请通过 [GitHub Issues](https://github.com/moyangup/cad-to-gis-layout-maps/issues) 反馈问题，并写明 QGIS 版本、操作系统、工具编号和报错信息。插件维护邮箱为 `rzmjry@gmail.com`。
 
 本项目按 GNU 通用公共许可证第 2 版或任何后续版本发布（SPDX 标识为 `GPL-2.0-or-later`）。[许可证全文](LICENSE)
