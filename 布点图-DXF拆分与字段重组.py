@@ -25,7 +25,6 @@ from qgis.core import (
     QgsLineSymbol,
     QgsFillSymbol,
     QgsSymbolLayer,
-    QgsWkbTypes,
     QgsJsonExporter,
     QgsProcessingAlgorithm,
     QgsProcessingContext,
@@ -35,9 +34,6 @@ from qgis.core import (
     QgsProcessingParameterBoolean,
     QgsProcessingParameterCrs,
     QgsProcessingParameterFile,
-    QgsProcessingParameterFeatureSource,
-    QgsProcessingParameterField,
-    QgsProcessingParameterString,
     QgsProcessingParameterMultipleLayers,
     QgsProcessingParameterNumber,
     QgsProcessingUtils,
@@ -89,6 +85,11 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
     )
     ID_FIELD = "FID"
     CAD_KEYS = ("EntityHandle", "EntityHand", "CADHandle", "FeatureKey", "PointID", "点位编号", "PointCode")
+    CAD_SOURCE_FIELDS = {
+        "paperspace", "subclasses", "text", "blockname", "blockattributes",
+        "blockangle", "blockscale", "rawcodevalues", "extendedentity",
+    }
+    TRANSIENT_FIELDS = {"layer", "entityhandle", "entityhand", "cadhandle"}
 
     def name(self):
         return "plot_geojson_layers"
@@ -96,20 +97,25 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
     def displayName(self):
         return "01 布点图：DXF 拆分与字段重组"
 
-    def group(self):
-        return "布点图制作"
-
-    def groupId(self):
-        return "budiantu"
-
     @classmethod
     def business_fields(cls, layer_type):
-        return tuple(dict.fromkeys((*cls.LAYER_FIELDS[layer_type][2], *cls.COMMON_FIELDS)))
+        if layer_type in cls.LAYER_FIELDS:
+            fields = cls.LAYER_FIELDS[layer_type][2]
+        elif cls.is_legacy_point_layer(layer_type):
+            fields = cls.LAYER_FIELDS["RingNumber"][2]
+        else:
+            fields = ()
+        return tuple(dict.fromkeys((*fields, *cls.COMMON_FIELDS)))
+
+    @staticmethod
+    def is_legacy_point_layer(name):
+        label = name.casefold()
+        return label == "grout" or "ringnumber" in label
 
     def shortHelpString(self):
         return (
             "选择 DXF 或 GeoJSON 文件，也可使用已加载的点、线、面图层。"
-            "按 CAD 图层名生成独立 GeoJSON。新点默认按区段从一端到另一端编号，可用参考线指定方向。"
+            "按 CAD 图层名生成独立 GeoJSON。新点自动分段并从每段的一端连续编号到另一端。"
             "输入坐标应已采用项目确认的上海城市坐标系。"
         )
 
@@ -136,41 +142,15 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
             optional=True,
         )
         self.addParameter(source)
-        ordering = QgsProcessingParameterBoolean(
-            "ORDER_POINTS", "用参考线指定编号方向", defaultValue=False,
-        )
-        ordering.setFlags(ordering.flags() | Qgis.ProcessingParameterFlag.Advanced)
-        self.addParameter(ordering)
         legacy = QgsProcessingParameterBoolean("KEY_ONLY", "跳过沿线排序", defaultValue=False)
         legacy.setFlags(legacy.flags() | Qgis.ProcessingParameterFlag.Hidden)
         self.addParameter(legacy)
         crs = QgsProcessingParameterCrs("CRS", "源坐标系（上海城市坐标系）", optional=True)
         crs.setFlags(crs.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(crs)
-        route = QgsProcessingParameterFeatureSource(
-            "ROUTE", "参考线（环号点：起点 → 终点）", [Qgis.ProcessingSourceType.VectorLine], optional=True
-        )
-        route.setFlags(route.flags() | Qgis.ProcessingParameterFlag.Advanced)
-        self.addParameter(route)
         self.addParameter(QgsProcessingParameterFile(
             "DIRECTORY", "输出文件夹", Qgis.ProcessingFileParameterBehavior.Folder
         ))
-        offset = QgsProcessingParameterNumber(
-            "MAX_OFFSET", "最大点线距离（米）", Qgis.ProcessingNumberParameterType.Double,
-            defaultValue=1.0, minValue=0,
-        )
-        offset.setFlags(offset.flags() | Qgis.ProcessingParameterFlag.Advanced)
-        self.addParameter(offset)
-        point_name = QgsProcessingParameterString(
-            "ORDER_LAYER", "需沿线排列的 CAD 点层名", defaultValue="RingNumber",
-        )
-        point_name.setFlags(point_name.flags() | Qgis.ProcessingParameterFlag.Advanced)
-        self.addParameter(point_name)
-        route_order = QgsProcessingParameterField(
-            "ROUTE_ORDER", "区段顺序字段", parentLayerParameterName="ROUTE", optional=True,
-        )
-        route_order.setFlags(route_order.flags() | Qgis.ProcessingParameterFlag.Advanced)
-        self.addParameter(route_order)
         width = QgsProcessingParameterBoolean("LINE_WIDTH", "创建线宽字段（LineWidth）", defaultValue=False)
         width.setFlags(width.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(width)
@@ -200,6 +180,8 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
         try:
             if parameters.get("PASTE") or parameters.get("INPUT") or parameters.get("MODE") in (1, "1"):
                 raise QgsProcessingException("填写属性请运行“02 布点图：图层字段内容填充”。")
+            if parameters.get("ORDER_POINTS", parameters.get("ROUTE")):
+                raise QgsProcessingException("旧任务中保存了手动指定编号方向的设置。请在 01 工具中重新运行自动编号。")
             return self.split_layers(parameters, context, feedback)
         except InterruptedError:
             return {}
@@ -212,6 +194,7 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
         if bool(selected) == bool(filename):
             raise QgsProcessingException("请选择一组 DXF 子图层或一个源文件。")
         source = Path(filename) if filename else None
+        from_cad = bool(selected) or (source is not None and source.suffix.lower() == ".dxf")
         directory = self.parameterAsFile(parameters, "DIRECTORY", context)
         destination = Path(directory)
         if source and (not source.is_file() or source.suffix.lower() not in {".dxf", ".geojson"}):
@@ -223,23 +206,10 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
         start_fid = self.parameterAsInt(parameters, "START_FID", context)
         add_style = self.parameterAsBool(parameters, "STYLE_FIELDS", context)
         add_width = self.parameterAsBool(parameters, "LINE_WIDTH", context)
-        order_points = (
-            self.parameterAsBool(parameters, "ORDER_POINTS", context)
-            if "ORDER_POINTS" in parameters else bool(parameters.get("ROUTE"))
-        )
-        order_layer = self.parameterAsString(parameters, "ORDER_LAYER", context).strip()
+        auto_number = keep_point_key and not self.parameterAsBool(parameters, "KEY_ONLY", context)
         keep_cad_key = self.parameterAsBool(parameters, "KEEP_CAD_KEY", context)
 
         try:
-            route_source = None
-            if order_points:
-                if self.parameterAsBool(parameters, "KEY_ONLY", context):
-                    raise ValueError("请取消跳过沿线排序后再启用沿线编号。")
-                route_source = self.parameterAsSource(parameters, "ROUTE", context)
-                if route_source is None:
-                    raise ValueError("已开启沿线编号，请选起点到终点的参考线。")
-                if not keep_point_key:
-                    raise ValueError("沿线编号需要保留 FID，以便后续按顺序粘贴。")
             with TemporaryDirectory(prefix=".布点图-", dir=destination) as staging:
                 stage = Path(staging)
                 result = stage / "结果"
@@ -256,16 +226,6 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
                     data = json.loads(total_path.read_text(encoding="utf-8-sig"))
 
                 layers = self.group_features(data, feedback)
-                ranges_by_layer = {}
-                auto_number = keep_point_key and not self.parameterAsBool(parameters, "KEY_ONLY", context)
-                if order_points:
-                    if order_layer not in layers:
-                        raise ValueError(f"找不到要排序的 CAD 点层 {order_layer}，请核对高级参数中的层名。")
-                    order_field = self.parameterAsString(parameters, "ROUTE_ORDER", context)
-                    offset = self.parameterAsDouble(parameters, "MAX_OFFSET", context)
-                    layers[order_layer], ranges_by_layer[order_layer] = self.order_points(
-                        layers[order_layer], route_source, order_field, offset, crs, start_fid, feedback
-                    )
                 if crs.isValid():
                     authority = crs.authid()
                     crs_name = authority if authority and not authority.startswith("USER:") else crs.toWkt()
@@ -280,17 +240,18 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
                 for layer, features in sorted(layers.items()):
                     if feedback.isCanceled():
                         return {}
-                    if (auto_number and layer not in ranges_by_layer
+                    ranges = []
+                    if (auto_number
                             and all(f["geometry"]["type"] == "Point" for f in features)
                             and all(f["properties"].get(self.ID_FIELD) in (None, "") for f in features)):
                         routes = self.cad_rail_routes(layers.get("Rails", [])) if layer == "RingNumber" else []
-                        features, ranges_by_layer[layer] = self.automatic_point_order(
+                        features, ranges = self.automatic_point_order(
                             layer, features, routes, start_fid, feedback)
                     cleaned = self.clean_fields(layer, features, keep_point_key, start_fid, add_style, feedback,
-                                                add_width=add_width)
+                                                add_width=add_width, from_cad=from_cad)
                     if layer == "Pit":
                         self.color_pit_blocks(cleaned)
-                    if keep_cad_key and layer in self.LAYER_FIELDS:
+                    if keep_cad_key:
                         key = self.split_key(features)
                         if key:
                             for record, original in zip(cleaned, features):
@@ -303,8 +264,8 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
                         **metadata,
                         "features": cleaned,
                     }
-                    if layer in ranges_by_layer or layer == order_layer:
-                        content["budiantu_fid_ranges"] = ranges_by_layer.get(layer, [])
+                    if ranges or layer == "RingNumber":
+                        content["budiantu_fid_ranges"] = ranges
                     with (output / f"{layer}.geojson").open("w", encoding="utf-8") as file:
                         json.dump(content, file, ensure_ascii=False, allow_nan=False)
                     feedback.pushInfo(f"{layer}.geojson：{len(features)} 个要素")
@@ -551,74 +512,7 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
         if pending:
             feedback.pushWarning(f"{name} 有 {pending} 个自动推断区段待核，顺序粘贴前请核对点序。")
         feedback.pushInfo(f"{name} 自动编号：{len(ordered)} 个点，{len(ranges)} 个区段。"
-                          "请在图上核对首末点；需要指定方向或分支时，可使用参考线。")
-        return ordered, ranges
-
-    def order_points(self, features, source, order_field, offset, crs, start, feedback):
-        if not crs.isValid() or crs.mapUnits() != Qgis.DistanceUnit.Meters or crs != source.sourceCrs():
-            raise ValueError("点层与参考线须使用同一项目确认的米制上海城市坐标系。")
-        lines = list(source.getFeatures())
-        if not lines:
-            raise ValueError("参考线图层为空。")
-        if len(lines) > 1 and not order_field:
-            raise ValueError("有多条参考线，请在高级参数中指定区段顺序字段，或仅选择其中一条参考线。")
-        routes = {}
-        for line in lines:
-            order = 1
-            if order_field:
-                val = str(line[order_field]).strip()
-                if not re.fullmatch(r"[1-9][0-9]*", val):
-                    raise ValueError("参考线区段顺序须为不重复的正整数。")
-                order = int(val)
-            route = line.geometry()
-            if route.isMultipart():
-                parts = route.asGeometryCollection()
-                if len(parts) != 1:
-                    raise ValueError(f"区段 {order} 须使用一条连续单线。")
-                route = parts[0]
-            if (order in routes or route.isEmpty() or QgsWkbTypes.flatType(route.wkbType()) != Qgis.WkbType.LineString
-                    or route.length() <= 0 or not route.isSimple() or route.constGet().isClosed()):
-                raise ValueError(f"请核对区段 {order} 的顺序值唯一，且参考线开口、连续、不自交。")
-            routes[order] = route
-        groups = defaultdict(list)
-        for index, feature in enumerate(features, 1):
-            if feedback.isCanceled():
-                raise InterruptedError()
-            geometry = feature["geometry"]
-            if geometry["type"] != "Point":
-                raise ValueError("沿线排序的 CAD 图层须为单点图层。")
-            x, y = geometry["coordinates"][:2]
-            point = QgsGeometry.fromPointXY(QgsPointXY(x, y))
-            candidates = []
-            for order, route in routes.items():
-                distance = route.distance(point)
-                if 0 <= distance <= offset:
-                    candidates.append(order)
-            if len(candidates) != 1:
-                raise ValueError(f"第 {index} 个点 ({x:g}, {y:g}) 落在 {len(candidates)} 条参考线的范围内。"
-                                 "请核对参考线、区段和最大距离后重试。")
-            order = candidates[0]
-            chainage = routes[order].lineLocatePoint(point)
-            if chainage < 0:
-                raise ValueError(f"区段 {order} 的第 {index} 个点无法计算沿线位置。")
-            groups[order].append((chainage, feature))
-        ordered = []
-        ranges = []
-        for order in sorted(routes):
-            group = sorted(groups[order], key=lambda record: record[0])
-            if not group:
-                raise ValueError(f"区段 {order} 范围内没有点，请核对参考线。")
-            first = start + len(ordered)
-            previous = None
-            for chainage, feature in group:
-                if previous is not None and chainage - previous < 0.000001:
-                    raise ValueError(f"区段 {order} 有多个点投影到同一沿线位置，请核对重复点或分支。")
-                previous = chainage
-                properties = {**feature["properties"], self.ID_FIELD: start + len(ordered)}
-                ordered.append({**feature, "properties": properties})
-            last = start + len(ordered) - 1
-            ranges.append({"section": order, "first": first, "last": last, "needs_review": False})
-            feedback.pushInfo(f"区段 {order} 共 {len(group)} 个点，沿线 FID 为 {first} 至 {last}。")
+                          "按顺序粘贴前请在图上核对各段首末点。")
         return ordered, ranges
 
     def input_crs(self, parameters, layers, context, feedback):
@@ -660,14 +554,14 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
         return features
 
     @classmethod
-    def clean_fields(cls, name, features, keep_point_key, start_fid, add_style, feedback, *, add_width=False):
+    def clean_fields(cls, name, features, keep_point_key, start_fid, add_style, feedback, *,
+                     add_width=False, from_cad=False):
         schema = cls.LAYER_FIELDS.get(name)
         if schema is None:
             suggested = next((key for key in cls.LAYER_FIELDS if key.casefold() == name.casefold()), None)
             if suggested:
                 raise ValueError(f"图层 {name} 的大小写应改为 {suggested}。")
-            feedback.pushInfo(f"自定义图层 {name} 保留原字段并配置 Color 和 Remark。")
-            return cls.prepare_custom_fields(name, features, keep_point_key, start_fid)
+            return cls.prepare_custom_fields(name, features, keep_point_key, start_fid, from_cad, feedback)
         _, expected, _ = schema
         fields = cls.business_fields(name)
         include_opacity = expected == "Polygon" and (
@@ -724,22 +618,35 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
             used.add(color)
 
     @classmethod
-    def prepare_custom_fields(cls, name, features, keep_point_key, start_fid):
+    def prepare_custom_fields(cls, name, features, keep_point_key, start_fid, from_cad, feedback):
         identifiers = cls.numbered_fids(
             (feature["properties"].get(cls.ID_FIELD) for feature in features), start_fid
         ) if keep_point_key else None
-        canonical_fields = {field.casefold() for field in (*cls.COMMON_FIELDS, cls.ID_FIELD)}
+        text_fields = cls.business_fields(name)
+        excluded = {field.casefold() for field in (*text_fields, cls.ID_FIELD)} | cls.TRANSIENT_FIELDS
         records = []
         for index, feature in enumerate(features, 1):
-            original = feature["properties"]
-            properties = {field: value for field, value in original.items() if field.casefold() not in canonical_fields}
+            if feedback.isCanceled():
+                raise InterruptedError()
             label = f"图层 {name} 的第 {index} 个要素"
-            for field in cls.COMMON_FIELDS:
+            original = feature["properties"]
+            cad_record = from_cad or any(key.casefold() in {"paperspace", "subclasses"} for key in original)
+            ignored = excluded | cls.CAD_SOURCE_FIELDS if cad_record else excluded
+            properties = {
+                field: value for field, value in original.items()
+                if field.casefold() not in ignored and not (cad_record and field == "Linetype")
+            }
+            for field in text_fields:
                 value = cls.field_value(original, field, label)
+                if field == "Remark" and cad_record and not str(value or "").strip():
+                    text = cls.field_value(original, "Text", label)
+                    if text is not None and str(text).strip():
+                        value = text
                 properties[field] = cls.text_field(value, field, label)
             if identifiers is not None:
                 properties[cls.ID_FIELD] = next(identifiers)
             records.append({**feature, "properties": properties})
+        feedback.pushInfo(f"{name} 已配置 {', '.join(text_fields)}，并保留其他业务字段。")
         return records
 
     @staticmethod
@@ -852,7 +759,7 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
             if crs.isValid() or not has_crs:
                 layer.setCrs(crs)
             cls.apply_display_style(layer, path.stem)
-            text_fields = cls.business_fields(path.stem) if path.stem in cls.LAYER_FIELDS else cls.COMMON_FIELDS
+            text_fields = cls.business_fields(path.stem)
             for field in text_fields:
                 index = layer.fields().indexFromName(field)
                 if index < 0:
@@ -1046,16 +953,16 @@ class SplitPanel(ParametersPanel):
         QWidget.setTabOrder(self.use_loaded_layers, layers.wrappedWidget())
         QWidget.setTabOrder(self.use_loaded_layers, source.wrappedWidget())
 
-        self.prefilled_crs = False
-        for name in ("CRS", "ROUTE"):
-            wrapper = self.parameter_wrappers[name]
-            wrapper.wrappedLabel().setText(wrapper.parameterDefinition().description())
+        crs = self.parameter_wrappers["CRS"]
+        crs_label = crs.wrappedLabel()
+        crs_label.setText(crs.parameterDefinition().description())
+        crs_label.setWordWrap(False)
+        crs.wrappedWidget().setMinimumWidth(280)
 
         self.use_loaded_layers.toggled.connect(self.update_choices)
-        self.parameter_wrappers["ORDER_POINTS"].widgetValueHasChanged.connect(self.update_choices)
         self.parameter_wrappers["KEEP_POINT_KEY"].widgetValueHasChanged.connect(self.update_choices)
 
-        native_group = self.parameter_wrappers["MAX_OFFSET"].wrappedWidget().parentWidget()
+        native_group = crs.wrappedWidget().parentWidget()
         container = native_group.parentWidget()
         layout = container.layout()
         advanced = QGroupBox("高级参数", container)
@@ -1063,7 +970,7 @@ class SplitPanel(ParametersPanel):
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         layout.insertWidget(layout.indexOf(native_group), advanced)
         for name in (
-            "ORDER_POINTS", "CRS", "ROUTE", "ROUTE_ORDER", "MAX_OFFSET", "ORDER_LAYER", "START_FID",
+            "CRS", "START_FID",
             "KEEP_CAD_KEY", "KEEP_POINT_KEY", "LINE_WIDTH", "STYLE_FIELDS",
         ):
             wrapper = self.parameter_wrappers[name]
@@ -1079,11 +986,8 @@ class SplitPanel(ParametersPanel):
 
     def update_choices(self):
         use_layers = self.use_loaded_layers.isChecked()
-        ordered = self.parameter_wrappers["ORDER_POINTS"].parameterValue()
         for name, visible in (
-            ("LAYERS", use_layers), ("SOURCE", not use_layers), ("ROUTE", ordered),
-            ("CRS", ordered or self.prefilled_crs),
-            ("MAX_OFFSET", ordered), ("ROUTE_ORDER", ordered), ("ORDER_LAYER", ordered),
+            ("LAYERS", use_layers), ("SOURCE", not use_layers),
             ("START_FID", bool(self.parameter_wrappers["KEEP_POINT_KEY"].parameterValue())),
         ):
             wrapper = self.parameter_wrappers[name]
@@ -1092,14 +996,10 @@ class SplitPanel(ParametersPanel):
                 wrapper.wrappedLabel().setVisible(visible)
 
     def setParameters(self, parameters):
-        if "CRS" in parameters:
-            self.prefilled_crs = bool(parameters["CRS"])
         if parameters.get("SOURCE"):
             self.use_loaded_layers.setChecked(False)
         elif parameters.get("LAYERS"):
             self.use_loaded_layers.setChecked(True)
-        if "ORDER_POINTS" not in parameters and ("ROUTE" in parameters or parameters.get("KEY_ONLY")):
-            parameters = {**parameters, "ORDER_POINTS": bool(parameters.get("ROUTE")) and not parameters.get("KEY_ONLY")}
         super().setParameters(parameters)
         self.update_choices()
 
@@ -1115,11 +1015,6 @@ class SplitPanel(ParametersPanel):
             return values
         values.pop("SOURCE" if self.use_loaded_layers.isChecked() else "LAYERS", None)
         values.pop("KEY_ONLY", None)
-        if not self.parameter_wrappers["ORDER_POINTS"].parameterValue():
-            values.pop("ROUTE", None)
-            values.pop("ROUTE_ORDER", None)
-            if not self.prefilled_crs:
-                values.pop("CRS", None)
         return values
 
 
@@ -1152,7 +1047,6 @@ class SplitDialog(AlgorithmWidget):
     def getParametersPanel(self, algorithm, parent):
         panel = SplitPanel(parent, algorithm)
         panel.use_loaded_layers.toggled.connect(self.schedule_fit)
-        panel.parameter_wrappers["ORDER_POINTS"].widgetValueHasChanged.connect(self.schedule_fit)
         panel.parameter_wrappers["KEEP_POINT_KEY"].widgetValueHasChanged.connect(self.schedule_fit)
         return panel
 

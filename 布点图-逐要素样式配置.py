@@ -173,12 +173,6 @@ class PlotFeatureStyles(QgsProcessingAlgorithm):
     def displayName(self):
         return "03 布点图：图层要素样式配置"
 
-    def group(self):
-        return "布点图制作"
-
-    def groupId(self):
-        return "budiantu"
-
     def createInstance(self):
         return PlotFeatureStyles()
 

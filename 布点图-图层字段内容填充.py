@@ -64,12 +64,6 @@ class FillPlotLayerAttributes(QgsProcessingAlgorithm):
     def displayName(self):
         return "02 布点图：图层字段内容填充"
 
-    def group(self):
-        return "布点图制作"
-
-    def groupId(self):
-        return "budiantu"
-
     def createInstance(self):
         return FillPlotLayerAttributes()
 

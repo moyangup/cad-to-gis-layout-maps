@@ -1,7 +1,6 @@
 import json
 import math
 import re
-import unicodedata
 from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,18 +21,18 @@ from qgis.utils import iface
 class ExportPlotLayers(QgsProcessingAlgorithm):
     GEOMETRIES = {"Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon"}
     OPTIONAL_STYLE = ("Color", "LineType", "LineWidth", "BorderColor", "BorderWidth", "Opacity")
+    CAD_FIELDS = {
+        "layer", "entityhandle", "entityhand", "cadhandle", "paperspace", "subclasses",
+        "blockname", "blockattributes", "blockangle", "blockscale", "rawcodevalues",
+        "extendedentity",
+    }
+    NONLOCAL_MERCATOR = {"EPSG:3857", "EPSG:3395"}
 
     def name(self):
         return "export_plot_platform_layers"
 
     def displayName(self):
         return "04 布点图：成果导出为JSON"
-
-    def group(self):
-        return "布点图制作"
-
-    def groupId(self):
-        return "budiantu"
 
     def createInstance(self):
         return ExportPlotLayers()
@@ -52,6 +51,7 @@ class ExportPlotLayers(QgsProcessingAlgorithm):
         self.addOutput(QgsProcessingOutputFolder("RESULT", "导出目录"))
         self.addOutput(QgsProcessingOutputFolder("IMPORT_FOLDER", "平台导入目录"))
         self.addOutput(QgsProcessingOutputNumber("UNMATCHED", "环号或位置待核点数"))
+        self.addOutput(QgsProcessingOutputNumber("CRS_UNVERIFIED", "坐标系需要核对"))
 
     def createCustomParametersWidget(self, parent=None):
         return ExportDialog(self, parent=parent)
@@ -59,11 +59,85 @@ class ExportPlotLayers(QgsProcessingAlgorithm):
     @staticmethod
     def output_name(layer):
         name = re.sub(r"\.(?:geojson|json)$", "", layer.name().strip(), flags=re.IGNORECASE)
-        if not name or name in (".", "..") or re.search(r'[<>:"/\\|?*\x00-\x1f]', name):
-            raise ValueError(f"图层名「{layer.name()}」无法用作文件名，请先在 QGIS 中重命名。")
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name) or name.endswith("."):
+            raise ValueError(f"图层名「{layer.name()}」不符合平台要求。请使用英文字母、数字、下划线、连字符或点，且不能以点结尾。")
         return name
 
-    def write_layer(self, layer, path, feedback):
+    @staticmethod
+    def horizontal_crs(crs):
+        return crs.horizontalCrs() if crs.type() == Qgis.CrsType.Compound else crs
+
+    @classmethod
+    def is_metric_projection(cls, crs):
+        crs = cls.horizontal_crs(crs)
+        return (crs.isValid() and crs.type() == Qgis.CrsType.Projected
+                and crs.mapUnits() == Qgis.DistanceUnit.Meters
+                and crs.authid() not in cls.NONLOCAL_MERCATOR)
+
+    @classmethod
+    def check_coordinates(cls, layers, context, feedback):
+        project = context.project()
+        project_crs = project.crs() if project is not None else None
+        if project_crs is not None and not cls.is_metric_projection(project_crs):
+            project_crs = None
+        reference = None
+        unassigned = []
+        for layer in layers:
+            if not isinstance(layer, QgsVectorLayer) or not layer.isValid():
+                raise ValueError("请选择有效的矢量图层。")
+            crs = layer.crs()
+            if not crs.isValid():
+                unassigned.append(layer.name())
+                continue
+            label = crs.authid() or crs.description()
+            if not cls.is_metric_projection(crs):
+                raise ValueError(f"图层 {layer.name()}（{label}）不符合上海城市平面坐标要求。"
+                                 "请按项目资料核对源坐标定义，确认图层采用上海城市坐标系后再导出。")
+            if reference is None:
+                reference = layer
+            elif crs != reference.crs():
+                first = reference.crs().authid() or reference.crs().description()
+                raise ValueError(f"图层 {reference.name()}（{first}）与 {layer.name()}（{label}）坐标系不同。"
+                                 "请核对并统一坐标后再导出。")
+        if (project_crs is not None and reference is not None
+                and cls.horizontal_crs(reference.crs()) != cls.horizontal_crs(project_crs)):
+            raise ValueError(f"图层 {reference.name()} 与 QGIS 工程的平面坐标系不同。"
+                             "请按项目资料核对上海城市坐标系后再导出。")
+        if unassigned:
+            feedback.pushWarning(f"以下图层缺少坐标系定义：{'、'.join(unassigned)}。已保留原坐标值，"
+                                 "请上传前确认采用本项目的上海城市坐标系。")
+        if project_crs is None and reference is not None:
+            feedback.pushWarning("QGIS 工程未设置可核对的平面坐标系。请上传前确认图层采用本项目的上海城市坐标系。")
+        return bool(unassigned or (project_crs is None and reference is not None))
+
+    @classmethod
+    def platform_properties(cls, properties):
+        has_cad_fields = any(key.casefold() in {"paperspace", "subclasses"} for key in properties)
+        output = {
+            key: value for key, value in properties.items()
+            if key.casefold() not in cls.CAD_FIELDS and key != "Linetype"
+            and not (has_cad_fields and key == "Text")
+        }
+        cad_text = properties.get("Text")
+        if has_cad_fields and isinstance(cad_text, str) and cad_text.strip() and not str(output.get("Remark") or "").strip():
+            output["Remark"] = cad_text
+        return output
+
+    @staticmethod
+    def check_ring_point(properties, coordinates, label, seen):
+        values = (properties.get("RingNumber"), properties.get("Location"))
+        key = tuple("" if value is None else str(value).strip() for value in values)
+        if not all(key):
+            return 1
+        position = tuple(coordinates)
+        if key not in seen:
+            seen[key] = (position, label)
+        elif seen[key][0] != position:
+            raise ValueError(f"环号 {key[0]}、位置 {key[1]} 指向不同坐标：{seen[key][1]} 与 {label}。"
+                             "请核对图上点位后再导出。")
+        return 0
+
+    def write_layer(self, layer, path, feedback, seen_ring_points):
         name = path.stem
         is_ring = "ringnumber" in name.casefold()
         if is_ring:
@@ -80,7 +154,7 @@ class ExportPlotLayers(QgsProcessingAlgorithm):
             out.write('{\n  "type": "FeatureCollection",\n  "name": ')
             json.dump(name, out, ensure_ascii=False)
             crs = layer.crs()
-            if crs.isValid() and crs.type() == Qgis.CrsType.Projected:
+            if self.is_metric_projection(crs):
                 auth = crs.authid()
                 crs_name = auth if auth and not auth.startswith("USER:") else crs.toWkt()
                 metadata = {"type": "name", "properties": {"name": crs_name}}
@@ -108,10 +182,9 @@ class ExportPlotLayers(QgsProcessingAlgorithm):
                 if is_ring and shape["type"] != "Point":
                     raise ValueError(f"{label} 应为单个环号点。")
                 feature.pop("id", None)  # The platform reads the business FID from properties.
-                props = feature.get("properties") or {}
-                if is_ring and any(props.get(k) is None or not str(props[k]).strip()
-                                   for k in ("RingNumber", "Location")):
-                    unmatched += 1
+                props = self.platform_properties(feature.get("properties") or {})
+                if is_ring:
+                    unmatched += self.check_ring_point(props, shape["coordinates"], label, seen_ring_points)
                 # The platform uses key presence for style overrides, including zero.
                 for key in self.OPTIONAL_STYLE:
                     value = props.get(key)
@@ -137,22 +210,10 @@ class ExportPlotLayers(QgsProcessingAlgorithm):
             raise QgsProcessingException("请选择要导出的图层和输出文件夹。")
         destination = Path(folder)
         try:
-            reference = None
-            for layer in layers:
-                if not isinstance(layer, QgsVectorLayer) or not layer.isValid():
-                    raise ValueError("请选择有效的矢量图层。")
-                crs = layer.crs()
-                if not crs.isValid():
-                    continue
-                if reference is None:
-                    reference = layer
-                elif crs != reference.crs():
-                    first = reference.crs().authid() or reference.crs().description()
-                    other = crs.authid() or crs.description()
-                    raise ValueError(f"图层 {reference.name()}（{first}）与 {layer.name()}（{other}）坐标系不同。"
-                                     "请核对并统一坐标后再导出。")
+            crs_unverified = self.check_coordinates(layers, context, feedback)
             destination.mkdir(parents=True, exist_ok=True)
             names = set()
+            seen_ring_points = {}
             total_unmatched = 0
             with TemporaryDirectory(prefix=".布点图导出-", dir=destination) as staging:
                 stage = Path(staging) / "结果"
@@ -161,12 +222,12 @@ class ExportPlotLayers(QgsProcessingAlgorithm):
                     if feedback.isCanceled():
                         return {}
                     name = self.output_name(layer)
-                    key = unicodedata.normalize("NFC", name).casefold()
+                    key = name.casefold()
                     if key in names:
                         raise ValueError(f"多个图层将导出为 {name}.json，请区分图层名。")
                     names.add(key)
                     path = stage / f"{name}.json"
-                    count, unmatched = self.write_layer(layer, path, feedback)
+                    count, unmatched = self.write_layer(layer, path, feedback, seen_ring_points)
                     total_unmatched += unmatched
                     feedback.pushInfo(f"{path.name}，{count} 个要素")
                     feedback.setProgress((index + 1) * 100 / len(layers))
@@ -180,7 +241,8 @@ class ExportPlotLayers(QgsProcessingAlgorithm):
         except (OSError, RuntimeError, ValueError) as error:
             raise QgsProcessingException(f"导出失败。{error}") from error
         feedback.pushInfo(f"导出成功。请从以下目录选择 .json 文件上传平台：{result}")
-        return {"RESULT": str(result), "IMPORT_FOLDER": str(result), "UNMATCHED": total_unmatched}
+        return {"RESULT": str(result), "IMPORT_FOLDER": str(result), "UNMATCHED": total_unmatched,
+                "CRS_UNVERIFIED": int(crs_unverified)}
 
 
 class ExportDialog(AlgorithmWidget):
@@ -202,12 +264,16 @@ class ExportDialog(AlgorithmWidget):
     def report_result(self, success, result):
         if not self.feedback.isCanceled():
             bar = iface.messageBar() if iface is not None else self.messageBar()
-            missing = result.get("UNMATCHED", 0) if success else 0
+            warnings = []
+            if success and (missing := result.get("UNMATCHED", 0)):
+                warnings.append(f"{missing} 个点缺少环号或位置")
+            if success and result.get("CRS_UNVERIFIED", 0):
+                warnings.append("请确认上海城市坐标系")
             message = "导出成功，平台请上传 .json 文件" if success else "导出失败"
-            if missing:
-                message = f"导出成功，{missing} 个点缺少环号或位置，请核对后上传"
-            level = Qgis.MessageLevel.Success if success and not missing else Qgis.MessageLevel.Warning
-            bar.pushMessage("", message, level=level, duration=8 if missing else 5)
+            if warnings:
+                message = "导出成功。请核对后上传。" + "。".join(warnings)
+            level = Qgis.MessageLevel.Success if success and not warnings else Qgis.MessageLevel.Warning
+            bar.pushMessage("", message, level=level, duration=8 if warnings else 5)
 
     def fit_window(self):
         win = self.window()
