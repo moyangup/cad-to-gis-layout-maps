@@ -3,7 +3,7 @@ name=CAD to GIS Layout Maps (CAD 转 GIS 布点图)
 description=Convert CAD (DXF) drawings into editable GIS layers for monitoring layout maps.
 description[zh_CN]=将 CAD（DXF）图纸拆分为可编辑的 GIS 图层，配置测点属性和样式，并导出云图平台所需的 JSON。
 about=Four processing tools split DXF layers, fill feature attributes from a spreadsheet, style individual features, and export each layer as JSON for upload to Yuntu.
-version=1.0.12
+version=1.0.18
 qgisMinimumVersion=4.4.0
 qgisMaximumVersion=4.4.99
 author=moyang
@@ -12,7 +12,13 @@ homepage=https://github.com/moyangup/cad-to-gis-layout-maps#readme
 repository=https://github.com/moyangup/cad-to-gis-layout-maps
 tracker=https://github.com/moyangup/cad-to-gis-layout-maps/issues
 license=GPL-2.0-or-later
-changelog=1.0.12 - Match the height of ellipsis buttons to their adjacent fields.
+changelog=1.0.18 - Restore QGIS 4.4.x support and display a version warning if loaded on an unsupported release.
+    1.0.17 - Support QGIS 3.44 LTR processing dialogs and Qt5/Qt6 color controls. Use project-wide CRS messages without region-specific wording.
+    1.0.16 - Format the combined and split GeoJSON files with two-space indentation.
+    1.0.15 - Dismiss the feature color picker on an outside click or Escape.
+    1.0.14 - Write default colors to unstyled line features so exported JSON retains the layer palette.
+    1.0.13 - Clarify optional source CRS assignment for all DXF split outputs.
+    1.0.12 - Match the height of ellipsis buttons to their adjacent fields.
     1.0.11 - Widen the ellipsis controls across the four processing tools.
     1.0.10 - Restore the standard ellipsis buttons and keep the export picker actions together.
     1.0.9 - Expand the export layer picker and label its selection buttons in Chinese.

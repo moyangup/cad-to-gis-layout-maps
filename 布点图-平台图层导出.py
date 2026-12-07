@@ -7,7 +7,6 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from osgeo import ogr
-from processing.gui.algorithm_widget import AlgorithmWidget
 from qgis.core import (
     Qgis, QgsJsonExporter, QgsProcessingAlgorithm, QgsProcessingException,
     QgsProcessingOutputFolder, QgsProcessingOutputNumber, QgsProcessingParameterFile,
@@ -15,6 +14,7 @@ from qgis.core import (
 )
 from qgis.PyQt.QtCore import QTimer, Qt
 from qgis.PyQt.QtWidgets import QDialog, QDialogButtonBox, QScrollArea, QVBoxLayout
+from processing.gui.algorithm_widget import AlgorithmWidget
 from qgis.utils import iface
 
 
@@ -96,8 +96,8 @@ class ExportPlotLayers(QgsProcessingAlgorithm):
                 continue
             label = crs.authid() or crs.description()
             if not cls.is_metric_projection(crs):
-                raise ValueError(f"图层 {layer.name()}（{label}）不符合上海城市平面坐标要求。"
-                                 "请按项目资料核对源坐标定义，确认图层采用上海城市坐标系后再导出。")
+                raise ValueError(f"图层 {layer.name()}（{label}）应使用以米为单位的平面投影坐标系，并符合接收平台的要求。"
+                                 "请核对源数据并统一到项目坐标系后再导出。")
             if reference is None:
                 reference = layer
             elif crs != reference.crs():
@@ -107,12 +107,12 @@ class ExportPlotLayers(QgsProcessingAlgorithm):
         if (project_crs is not None and reference is not None
                 and cls.horizontal_crs(reference.crs()) != cls.horizontal_crs(project_crs)):
             raise ValueError(f"图层 {reference.name()} 与 QGIS 工程的平面坐标系不同。"
-                             "请按项目资料核对上海城市坐标系后再导出。")
+                             "请与项目确认的坐标系统一后再导出。")
         if unassigned:
             feedback.pushWarning(f"以下图层缺少坐标系定义：{'、'.join(unassigned)}。已保留原坐标值，"
-                                 "请上传前确认采用本项目的上海城市坐标系。")
+                                 "请在上传前核对图层是否采用项目坐标系。")
         if project_crs is None and reference is not None:
-            feedback.pushWarning("QGIS 工程未设置可核对的平面坐标系。请上传前确认图层采用本项目的上海城市坐标系。")
+            feedback.pushWarning("QGIS 工程未设置可核对的平面坐标系。请在上传前核对图层是否采用项目坐标系。")
         return bool(unassigned or (project_crs is None and reference is not None))
 
     @classmethod
@@ -289,7 +289,7 @@ class ExportDialog(AlgorithmWidget):
             if success and (missing := result.get("UNMATCHED", 0)):
                 warnings.append(f"{missing} 个点缺少环号或位置")
             if success and result.get("CRS_UNVERIFIED", 0):
-                warnings.append("请确认上海城市坐标系")
+                warnings.append("请核对项目坐标系")
             message = "导出成功，平台请上传 .json 文件" if success else "导出失败"
             if warnings:
                 message = "导出成功。请核对后上传。" + "。".join(warnings)
@@ -311,10 +311,6 @@ class ExportDialog(AlgorithmWidget):
         frame.moveCenter(bounds.center())
         win.move(frame.topLeft())
 
-    def exec(self):
-        QTimer.singleShot(0, self.fit_window)
-        super().exec()
-
-    def showWidget(self):
-        super().showWidget()
+    def showEvent(self, event):
+        super().showEvent(event)
         QTimer.singleShot(0, self.fit_window)

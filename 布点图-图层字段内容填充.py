@@ -31,20 +31,15 @@ from qgis.core import (
     QgsWkbTypes,
 )
 
-
-if Qgis.QGIS_VERSION_INT >= 40400:
-    from qgis.gui import QgsProcessingParametersWidget as ParametersPanel
-else:
-    from processing.gui.ParametersPanel import ParametersPanel
-
-from qgis.utils import iface
-from processing.gui.algorithm_widget import AlgorithmWidget
 from qgis.PyQt.QtCore import QSignalBlocker, QTimer, Qt
 from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
     QHBoxLayout, QLabel, QPushButton, QScrollArea, QWidget,
 )
+from processing.gui.algorithm_widget import AlgorithmWidget
+from qgis.gui import QgsProcessingParametersWidget as ParametersPanel
+from qgis.utils import iface
 
 
 class FillPlotLayerAttributes(QgsProcessingAlgorithm):
@@ -459,17 +454,13 @@ class FillPlotLayerAttributes(QgsProcessingAlgorithm):
 
 class FillPanel(ParametersPanel):
     def __init__(self, parent, algorithm):
-        if Qgis.QGIS_VERSION_INT >= 40400:
-            super().__init__(algorithm, False, None, parent.messageBar(), parent)
-            self.registerProcessingContextGenerator(parent)
-            self.processing_context = self.processingContext()
-            if self.processing_context.project() is None:
-                self.processing_context.setProject(QgsProject.instance())
-            self.initWidgets()
-            self.parameter_wrappers = {w.parameterDefinition().name(): w for w in self.wrappers()}
-        else:
-            super().__init__(parent, algorithm)
-            self.parameter_wrappers = self.wrappers
+        super().__init__(algorithm, False, None, parent.messageBar(), parent)
+        self.registerProcessingContextGenerator(parent)
+        self.processing_context = self.processingContext()
+        if self.processing_context.project() is None:
+            self.processing_context.setProject(QgsProject.instance())
+        self.initWidgets()
+        self.parameter_wrappers = {w.parameterDefinition().name(): w for w in self.wrappers()}
         first = self.parameter_wrappers["FIRST_FID"]
         label, field = first.wrappedLabel(), first.wrappedWidget()
         label.setText(first.parameterDefinition().description())
@@ -811,12 +802,8 @@ class FillDialog(AlgorithmWidget):
     def getParametersPanel(self, algorithm, parent):
         return FillPanel(parent, algorithm)
 
-    def exec(self):
-        QTimer.singleShot(0, self.fit_window)
-        super().exec()
-
-    def showWidget(self):
-        super().showWidget()
+    def showEvent(self, event):
+        super().showEvent(event)
         QTimer.singleShot(0, self.fit_window)
 
     def fit_window(self):

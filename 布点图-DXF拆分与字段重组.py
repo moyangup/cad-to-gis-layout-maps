@@ -41,17 +41,12 @@ from qgis.core import (
     QgsVectorLayer,
 )
 
-
-if Qgis.QGIS_VERSION_INT >= 40400:
-    from qgis.gui import QgsProcessingParametersWidget as ParametersPanel
-else:
-    from processing.gui.ParametersPanel import ParametersPanel
-
-from qgis.utils import iface
-from processing.gui.algorithm_widget import AlgorithmWidget
 from qgis.PyQt.QtCore import QTimer, Qt
 from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout, QScrollArea, QWidget
+from processing.gui.algorithm_widget import AlgorithmWidget
+from qgis.gui import QgsProcessingParametersWidget as ParametersPanel
+from qgis.utils import iface
 
 
 class SplitPlotDxf(QgsProcessingAlgorithm):
@@ -77,6 +72,7 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
         "BuildingOutline": "#717A83", "StationOutline": "#557868",
         "Pit": "#F6C693", "Station": "#BDDBCA", "Buildings": "#D6D9DB", "River": "#B9DDEB",
     }
+    DEFAULT_LINE_COLOR = "#637E93"
     COMMON_FIELDS = ("Color", "Remark")
     PIT_COLORS = (
         "#F6C693", "#80B5D5", "#BAA0CB", "#90BD9A", "#E59791",
@@ -116,7 +112,7 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
         return (
             "选择 DXF 或 GeoJSON 文件，也可使用已加载的点、线、面图层。"
             "按 CAD 图层名生成独立 GeoJSON。新点自动分段并从每段的一端连续编号到另一端。"
-            "输入坐标应已采用项目确认的上海城市坐标系。"
+            "可选择源数据实际使用的平面坐标系，一次写入总图和所有拆分图层，保留原始坐标值。"
         )
 
     def createInstance(self):
@@ -149,7 +145,8 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
         legacy = QgsProcessingParameterBoolean("KEY_ONLY", "跳过沿线排序", defaultValue=False)
         legacy.setFlags(legacy.flags() | Qgis.ProcessingParameterFlag.Hidden)
         self.addParameter(legacy)
-        crs = QgsProcessingParameterCrs("CRS", "源坐标系（上海城市坐标系）", optional=True)
+        crs = QgsProcessingParameterCrs("CRS", "源坐标系（可选）", optional=True)
+        crs.setHelp("选择与源数据一致的平面坐标系。一次应用到本次全部输出图层，坐标数值保持原样。")
         crs.setFlags(crs.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(crs)
         self.addParameter(QgsProcessingParameterFile(
@@ -222,12 +219,11 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
                 if selected:
                     data = {"type": "FeatureCollection", "name": "总图",
                             "features": self.read_selected(selected, feedback)}
+                elif source.suffix.lower() == ".dxf":
+                    self.convert_dxf(source, total_path, feedback)
+                    data = json.loads(total_path.read_text(encoding="utf-8"))
                 else:
-                    if source.suffix.lower() == ".dxf":
-                        self.convert_dxf(source, total_path, feedback)
-                    else:
-                        total_path.write_bytes(source.read_bytes())
-                    data = json.loads(total_path.read_text(encoding="utf-8-sig"))
+                    data = json.loads(source.read_text(encoding="utf-8-sig"))
 
                 layers = self.group_features(data, feedback)
                 if crs.isValid():
@@ -255,6 +251,12 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
                                                 add_width=add_width, from_cad=from_cad)
                     if layer == "Pit":
                         self.color_pit_blocks(cleaned)
+                    default_line_color = self.DISPLAY_COLORS.get(layer, self.DEFAULT_LINE_COLOR)
+                    for feature in cleaned:
+                        properties = feature["properties"]
+                        if (feature["geometry"]["type"] in ("LineString", "MultiLineString")
+                                and not (properties["Color"] or "").strip()):
+                            properties["Color"] = default_line_color
                     if keep_cad_key:
                         key = self.split_key(features)
                         if key:
@@ -270,14 +272,9 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
                     }
                     if ranges or layer == "RingNumber":
                         content["budiantu_fid_ranges"] = ranges
-                    with (output / f"{layer}.geojson").open("w", encoding="utf-8") as file:
-                        json.dump(content, file, ensure_ascii=False, allow_nan=False)
+                    self.write_geojson(output / f"{layer}.geojson", content)
                     feedback.pushInfo(f"{layer}.geojson：{len(features)} 个要素")
-                # Retain the original total file for legacy inputs. With a
-                # project CRS selection, keep coordinate metadata consistent.
-                if selected or crs.isValid():
-                    with total_path.open("w", encoding="utf-8") as file:
-                        json.dump(data, file, ensure_ascii=False, allow_nan=False)
+                self.write_geojson(total_path, data)
 
                 date = datetime.now().strftime("%Y%m%d_%H%M%S")
                 final_path = destination / f"布点图_{date}_{uuid4().hex[:8]}"
@@ -293,6 +290,12 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
         self.load_results(files, final_path.name, crs, "crs" in metadata, context, feedback)
         feedback.pushInfo(f"已生成总图与 {len(layers)} 个独立图层。结果目录为 {final_path}")
         return {"RESULT": str(final_path), "GEOJSONS": [str(file) for file in files]}
+
+    @staticmethod
+    def write_geojson(path, content):
+        with path.open("w", encoding="utf-8", newline="\n") as file:
+            json.dump(content, file, ensure_ascii=False, allow_nan=False, indent=2)
+            file.write("\n")
 
     @staticmethod
     def cad_rail_routes(features):
@@ -526,14 +529,14 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
         crs = self.parameterAsCrs(parameters, "CRS", context)
         if crs.isValid():
             if crs.isGeographic():
-                raise QgsProcessingException("请选择项目确认的上海城市平面坐标系。")
+                raise QgsProcessingException("请选择与源数据一致的平面坐标系。")
             return crs
         if not layers:
             return QgsCoordinateReferenceSystem()
         candidate = layers[0].crs()
         if candidate.isValid() and not candidate.isGeographic() and all(layer.crs() == candidate for layer in layers):
             return candidate
-        feedback.pushWarning("请按项目资料确认上海城市坐标系。此次保留原坐标值。")
+        feedback.pushWarning("无法从所选图层确定共同的平面坐标系。此次保留原坐标值。")
         return QgsCoordinateReferenceSystem()
 
     @staticmethod
@@ -724,7 +727,7 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
         geometry = layer.geometryType()
         defaults = {
             Qgis.GeometryType.Point: (QgsMarkerSymbol, "#805872"),
-            Qgis.GeometryType.Line: (QgsLineSymbol, "#637E93"),
+            Qgis.GeometryType.Line: (QgsLineSymbol, cls.DEFAULT_LINE_COLOR),
             Qgis.GeometryType.Polygon: (QgsFillSymbol, "#D4DBD8"),
         }
         if geometry not in defaults:
@@ -926,17 +929,13 @@ class SplitPlotDxf(QgsProcessingAlgorithm):
 
 class SplitPanel(ParametersPanel):
     def __init__(self, parent, algorithm):
-        if Qgis.QGIS_VERSION_INT >= 40400:
-            super().__init__(algorithm, False, None, parent.messageBar(), parent)
-            self.registerProcessingContextGenerator(parent)
-            self.processing_context = self.processingContext()
-            if self.processing_context.project() is None:
-                self.processing_context.setProject(QgsProject.instance())
-            self.initWidgets()
-            self.parameter_wrappers = {w.parameterDefinition().name(): w for w in self.wrappers()}
-        else:
-            super().__init__(parent, algorithm)
-            self.parameter_wrappers = self.wrappers
+        super().__init__(algorithm, False, None, parent.messageBar(), parent)
+        self.registerProcessingContextGenerator(parent)
+        self.processing_context = self.processingContext()
+        if self.processing_context.project() is None:
+            self.processing_context.setProject(QgsProject.instance())
+        self.initWidgets()
+        self.parameter_wrappers = {w.parameterDefinition().name(): w for w in self.wrappers()}
         layers = self.parameter_wrappers["LAYERS"]
         source = self.parameter_wrappers["SOURCE"]
         container = layers.wrappedWidget().parentWidget()
@@ -961,6 +960,9 @@ class SplitPanel(ParametersPanel):
         crs_label = crs.wrappedLabel()
         crs_label.setText(crs.parameterDefinition().description())
         crs_label.setWordWrap(False)
+        crs_help = crs.parameterDefinition().help()
+        crs_label.setToolTip(crs_help)
+        crs.wrappedWidget().setToolTip(crs_help)
         crs.wrappedWidget().setMinimumWidth(280)
 
         self.use_loaded_layers.toggled.connect(self.update_choices)
@@ -1058,12 +1060,8 @@ class SplitDialog(AlgorithmWidget):
         if self.isVisible():
             QTimer.singleShot(0, self.fit_window)
 
-    def exec(self):
-        QTimer.singleShot(0, self.fit_window)
-        super().exec()
-
-    def showWidget(self):
-        super().showWidget()
+    def showEvent(self, event):
+        super().showEvent(event)
         QTimer.singleShot(0, self.fit_window)
 
     def fit_window(self):

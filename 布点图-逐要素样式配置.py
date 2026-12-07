@@ -3,7 +3,6 @@ import json
 import math
 import re
 
-from processing.gui.algorithm_widget import AlgorithmWidget
 from qgis.core import (
     QgsProject,
     Qgis, QgsFeatureRequest, QgsField, QgsFillSymbol, QgsLineSymbol, QgsProcessingAlgorithm,
@@ -12,18 +11,15 @@ from qgis.core import (
 )
 from qgis.gui import QgsColorDialog
 from qgis.PyQt import sip
-from qgis.PyQt.QtCore import QMetaType, QSignalBlocker, QTimer, Qt
+from qgis.PyQt.QtCore import QMetaType, QPoint, QSignalBlocker, QTimer, Qt
 from qgis.PyQt.QtGui import QColor, QIcon, QPixmap, QUndoCommand
 from qgis.PyQt.QtWidgets import (
     QDialog, QDialogButtonBox, QDoubleSpinBox, QHeaderView, QLabel, QStyledItemDelegate,
-    QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
-    QStyle, QStyleOptionViewItem, QToolButton, QVBoxLayout,
+    QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QMenu, QPushButton, QTableWidget, QTableWidgetItem,
+    QStyle, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
-if Qgis.QGIS_VERSION_INT >= 40400:
-    from qgis.gui import QgsProcessingParametersWidget as ParametersPanel
-else:
-    from processing.gui.ParametersPanel import ParametersPanel
-
+from processing.gui.algorithm_widget import AlgorithmWidget
+from qgis.gui import QgsProcessingParametersWidget as ParametersPanel
 from qgis.utils import iface
 
 
@@ -343,17 +339,21 @@ class ColorCellDelegate(QStyledItemDelegate):
         super().paint(painter, cell, index)
 
 
-class FeaturePalette(QDialog):
+class FeaturePalette(QMenu):
     FILL = ("#F6C693", "#80B5D5", "#BAA0CB", "#90BD9A", "#E59791", "#85C8C0",
             "#D9B668", "#97A3C6", "#C6CA87", "#D4A1BA", "#A0CFE5", "#B29B86")
     LINE = ("#254E76", "#B44935", "#488477", "#674C7A", "#986423", "#505B66",
             "#287DB1", "#A6476C", "#477339", "#856747", "#485C9A", "#252525")
 
     def __init__(self, parent, current, polygon, layer_colors):
-        super().__init__(parent, Qt.WindowType.Popup)
+        super().__init__(parent)
         self.chosen = None
         self.more_colors = False
-        layout = QVBoxLayout(self)
+        content = QWidget()
+        action = QWidgetAction(self)
+        action.setDefaultWidget(content)
+        self.addAction(action)
+        layout = QVBoxLayout(content)
         layout.addWidget(QLabel("推荐色"))
         grid = QGridLayout()
         layout.addLayout(grid)
@@ -401,28 +401,29 @@ class FeaturePalette(QDialog):
         more.clicked.connect(self.open_more)
         layout.addWidget(more)
 
+    def mousePressEvent(self, event):
+        if not self.rect().contains(event.position().toPoint()):
+            self.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
+        super().mousePressEvent(event)
+
     def choose(self, code):
         self.chosen = QColor(code)
-        self.accept()
+        self.close()
 
     def open_more(self):
         self.more_colors = True
-        self.accept()
+        self.close()
 
 
 class StylePanel(ParametersPanel):
     def __init__(self, parent, algorithm):
-        if Qgis.QGIS_VERSION_INT >= 40400:
-            super().__init__(algorithm, False, None, parent.messageBar(), parent)
-            self.registerProcessingContextGenerator(parent)
-            self.processing_context = self.processingContext()
-            if self.processing_context.project() is None:
-                self.processing_context.setProject(QgsProject.instance())
-            self.initWidgets()
-            self.parameter_wrappers = {w.parameterDefinition().name(): w for w in self.wrappers()}
-        else:
-            super().__init__(parent, algorithm)
-            self.parameter_wrappers = self.wrappers
+        super().__init__(algorithm, False, None, parent.messageBar(), parent)
+        self.registerProcessingContextGenerator(parent)
+        self.processing_context = self.processingContext()
+        if self.processing_context.project() is None:
+            self.processing_context.setProject(QgsProject.instance())
+        self.initWidgets()
+        self.parameter_wrappers = {w.parameterDefinition().name(): w for w in self.wrappers()}
         self.table = QTableWidget(0, 5)
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(28)
@@ -592,8 +593,7 @@ class StylePanel(ParametersPanel):
             size = palette.sizeHint()
             x = min(anchor.x(), bounds.right() - size.width() + 1)
             y = anchor.y() if anchor.y() + size.height() <= bounds.bottom() else anchor.y() - cell.height() - size.height()
-            palette.move(max(bounds.left(), x), max(bounds.top(), y))
-            palette.exec()
+            palette.exec(QPoint(max(bounds.left(), x), max(bounds.top(), y)))
             color = palette.chosen
             if palette.more_colors:
                 picker = QgsColorDialog(self, color=QColor(current))
@@ -659,10 +659,6 @@ class StyleDialog(AlgorithmWidget):
             frame.moveCenter(bounds.center())
             win.move(frame.topLeft())
 
-    def exec(self):
-        QTimer.singleShot(0, self.fit_window)
-        super().exec()
-
-    def showWidget(self):
-        super().showWidget()
+    def showEvent(self, event):
+        super().showEvent(event)
         QTimer.singleShot(0, self.fit_window)
